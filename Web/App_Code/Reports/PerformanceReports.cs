@@ -164,16 +164,18 @@ namespace PoultryERP.Reports
             var m = Rep.New("transfers", "Flock Transfer / Shifting Report", "Period: " + Rep.D(p.From) + " to " + Rep.D(p.To) + "   |   " + Rep.ScopeText(p, md, false, true));
             var dt = Db.Query(@"
 SELECT t.*, f.FlockCode, f.HatchDate, f.FlockType, fs.Code AS FromCode, ts.Code AS ToCode, fl.FarmId AS FromFarm, tl.FarmId AS ToFarm,
-       ru.FullName AS ReqName, au.FullName AS AppName
+       ru.FullName AS ReqName, au.FullName AS AppName, mf.FlockCode AS MixCode, cf.FlockCode AS MixFromCode
 FROM dbo.FlockTransfer t
 JOIN dbo.Flock f ON f.FlockId = t.FlockId
+LEFT JOIN dbo.Flock mf ON mf.FlockId = t.ToFlockId
+LEFT JOIN dbo.Flock cf ON cf.FlockId = t.MixFromFlockId
 JOIN dbo.Shed fs ON fs.ShedId = t.FromShedId JOIN dbo.Location fl ON fl.LocationId = fs.LocationId
 JOIN dbo.Shed ts ON ts.ShedId = t.ToShedId   JOIN dbo.Location tl ON tl.LocationId = ts.LocationId
 LEFT JOIN dbo.AppUser ru ON ru.UserId = t.RequestedBy
 LEFT JOIN dbo.AppUser au ON au.UserId = t.ApprovedBy
 WHERE t.CompanyId = @CompanyId AND t.TransferDate BETWEEN @f AND @t
   AND (@farm IS NULL OR fl.FarmId = @farm OR tl.FarmId = @farm)
-  AND (@flock IS NULL OR t.FlockId = @flock)
+  AND (@flock IS NULL OR t.FlockId = @flock OR t.ToFlockId = @flock OR t.MixFromFlockId = @flock)
   AND (@Restricted = 0 OR t.FromShedId IN (SELECT ShedId FROM dbo.UserShed WHERE UserId = @UserId) OR t.ToShedId IN (SELECT ShedId FROM dbo.UserShed WHERE UserId = @UserId))
 ORDER BY t.TransferDate, t.TransferId", Ctx.Scope(Db.P("@f", p.From), Db.P("@t", p.To), Db.P("@farm", p.FarmId), Db.P("@flock", p.FlockId)));
 
@@ -190,7 +192,7 @@ ORDER BY t.TransferDate, t.TransferId", Ctx.Scope(Db.P("@f", p.From), Db.P("@t",
                 var status = Db.Str(r["Status"]);
                 int ageDays = Age.Days(hatch, date);
                 s.Add(date, Db.Int(r["TransferId"]), Db.Str(r["FlockCode"]), Db.Str(r["FromCode"]), Db.Str(r["ToCode"]), Age.Text(hatch, date), ageDays,
-                      cs.StageOf(ageDays, Db.Str(r["FlockType"]) == "Broiler"), disp, tmort, tcull, recv, Rep.Pct(tmort + tcull, disp), Convert.ToBoolean(r["IsFullTransfer"]) ? "Full" : "Partial",
+                      cs.StageOf(ageDays, Db.Str(r["FlockType"]) == "Broiler"), disp, tmort, tcull, recv, Rep.Pct(tmort + tcull, disp), (Convert.ToBoolean(r["IsFullTransfer"]) ? "Full" : "Partial") + (r["MixCode"] == DBNull.Value ? "" : ", lot mixed: " + Db.Int(r["MixQty"]).ToString("N0") + " of " + Db.Str(r["MixFromCode"]) + " joined " + Db.Str(r["MixCode"])),
                       status, Db.Str(r["ReqName"]), Db.Str(r["AppName"]), Db.Str(r["Remarks"]));
                 if (status == "Approved") { tD += disp; tM += tmort; tC += tcull; tR += recv; n++; }
             }
@@ -199,6 +201,7 @@ ORDER BY t.TransferDate, t.TransferId", Ctx.Scope(Db.P("@f", p.From), Db.P("@t",
                 .Add("Transit mortality", Fmt.N(tM, 0)).Add("Transit culls", Fmt.N(tC, 0)).Add("Birds received", Fmt.N(tR, 0))
                 .Add("Average shrinkage %", Rep.N(Rep.Pct(tM + tC, tD), 2));
             m.Notes.Add("Only approved transfers change shed inventory. Pending and rejected requests are listed for the audit trail.");
+            m.Notes.Add("Lot mixing: when birds are shifted into a shed holding another flock of close age, the lot with more birds keeps its flock and age; the other lot's birds in that shed join it.");
             return m;
         }
 

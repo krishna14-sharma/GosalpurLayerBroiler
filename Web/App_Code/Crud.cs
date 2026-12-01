@@ -444,10 +444,12 @@ namespace PoultryERP
             d.F("CrackedIsSaleable", "Count cracked eggs as saleable", FieldType.Bool);
             var bm = d.F("BroilerMaxDays", "Broiler maximum age (days)", FieldType.Int); bm.Required = true; bm.Min = 30; bm.Max = 120; bm.Default = () => 70;
             bm.Help = "Broiler batches older than this are flagged for lifting";
+            var lm = d.F("LotMixMaxDays", "Lot mixing: max age gap (days)", FieldType.Int); lm.Required = true; lm.Min = 0; lm.Max = 120; lm.Default = () => 21;
+            lm.Help = "Birds may be shifted into a shed holding another flock when the two hatch dates are this close (0 = never mix). Default 21";
             d.ListSql = @"SELECT CompanyId AS Id, Code, Name, StageChickEndWk AS [Chick to Wk], StageGrowerEndWk AS [Grower to Wk], StagePreLayEndWk AS [Pre-Lay to Wk],
-                          EggsPerTray AS [Eggs/Tray], EditWindowDays AS [Edit Window], CrackedIsSaleable AS [Cracked Saleable], BroilerMaxDays AS [Broiler Max Days] FROM dbo.Company WHERE CompanyId = @CompanyId";
+                          EggsPerTray AS [Eggs/Tray], EditWindowDays AS [Edit Window], CrackedIsSaleable AS [Cracked Saleable], BroilerMaxDays AS [Broiler Max Days], LotMixMaxDays AS [Lot Mix Days] FROM dbo.Company WHERE CompanyId = @CompanyId";
             d.OrderBy = "Code";
-            foreach (var k in new[] { "Chick to Wk", "Grower to Wk", "Pre-Lay to Wk", "Eggs/Tray", "Edit Window", "Broiler Max Days" }) d.ListFormats[k] = "N0";
+            foreach (var k in new[] { "Chick to Wk", "Grower to Wk", "Pre-Lay to Wk", "Eggs/Tray", "Edit Window", "Broiler Max Days", "Lot Mix Days" }) d.ListFormats[k] = "N0";
             d.Validate = (v, id) =>
             {
                 int a = Convert.ToInt32(v["StageChickEndWk"]), b = Convert.ToInt32(v["StageGrowerEndWk"]), cc = Convert.ToInt32(v["StagePreLayEndWk"]);

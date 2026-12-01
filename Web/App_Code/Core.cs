@@ -256,6 +256,8 @@ namespace PoultryERP
         public int EditWindowDays = 1;
         public bool CrackedIsSaleable;
         public int BroilerMaxDays = 70;
+        /// <summary>Lot mixing: largest hatch-date gap (days) between two flocks shifted into one shed.</summary>
+        public int LotMixMaxDays = 21;
 
         public int LayStartWeek { get { return PreLayEndWk + 1; } }
         public int LayStartAgeDays { get { return LayStartWeek * 7; } }
@@ -371,6 +373,7 @@ namespace PoultryERP
                 cs.EditWindowDays = Db.Int(r["EditWindowDays"]);
                 cs.CrackedIsSaleable = Convert.ToBoolean(r["CrackedIsSaleable"]);
                 if (r.Table.Columns.Contains("BroilerMaxDays")) cs.BroilerMaxDays = Db.Int(r["BroilerMaxDays"]);
+                if (r.Table.Columns.Contains("LotMixMaxDays")) cs.LotMixMaxDays = Db.Int(r["LotMixMaxDays"]);
             }
             return cs;
         }

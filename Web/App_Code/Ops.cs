@@ -150,6 +150,71 @@ SELECT TOP (1) MoveDate FROM (
             return null;
         }
 
+        /// <summary>
+        /// Destination check for a flock transfer, allowing lot mixing: the shed may hold one other flock of the same
+        /// bird type whose hatch date is within Company.LotMixMaxDays of this flock. Then <paramref name="mixInto"/> is that
+        /// flock: the received birds join it. Returns an error message, or null when the transfer is allowed.
+        /// </summary>
+        public static string CheckTransferDestination(SqlConnection c, SqlTransaction t, int shedId, int flockId, DateTime d, out int? mixInto)
+        {
+            mixInto = null;
+            var st = Db.Str(Db.Scalar(c, t, "SELECT Status FROM dbo.Shed WHERE ShedId = @s", Db.P("@s", shedId)));
+            if (st == "Cleaning") return "Destination shed is marked Cleaning. Change its status to Active or Vacant first.";
+            if (st == "Quarantine") return "Destination shed is under Quarantine.";
+            var others = new List<ShedPosition>();
+            bool same = false;
+            foreach (var p in Positions(c, t, shedId, d))
+                if (p.Available > 0) { if (p.FlockId == flockId) same = true; else others.Add(p); }
+            if (others.Count == 0) return null;
+            if (others.Count > 1 || same) return "Destination shed already holds more than one flock.";
+            string why = LotMixProblem(c, t, flockId, others[0].FlockId);
+            if (why != null) return why;
+            mixInto = others[0].FlockId;
+            return null;
+        }
+
+        /// <summary>Null when birds of <paramref name="flockId"/> may be mixed into <paramref name="otherFlockId"/>; otherwise the reason.</summary>
+        public static string LotMixProblem(SqlConnection c, SqlTransaction t, int flockId, int otherFlockId)
+        {
+            var dt = Db.Query(c, t, "SELECT FlockId, FlockCode, HatchDate, FlockType, Status FROM dbo.Flock WHERE FlockId IN (@a, @b)", Db.P("@a", flockId), Db.P("@b", otherFlockId));
+            DataRow a = null, b = null;
+            foreach (DataRow r in dt.Rows) { if (Db.Int(r["FlockId"]) == flockId) a = r; else b = r; }
+            if (a == null || b == null) return "Flock not found.";
+            string code = Db.Str(b["FlockCode"]);
+            int max = Ctx.Company.LotMixMaxDays;
+            if (Db.Str(a["FlockType"]) != Db.Str(b["FlockType"])) return "Destination shed holds " + Db.Str(b["FlockType"]).ToLowerInvariant() + " flock " + code + "; layers and broilers cannot be mixed.";
+            int gap = (int)Math.Abs((Convert.ToDateTime(a["HatchDate"]).Date - Convert.ToDateTime(b["HatchDate"]).Date).TotalDays);
+            if (max <= 0) return "Destination shed already holds flock " + code + " (lot mixing is switched off in Company Settings).";
+            if (gap > max) return "Destination shed holds flock " + code + " whose hatch date is " + gap + " days apart; lot mixing is allowed up to " + max + " days (Company Settings).";
+            return null;
+        }
+
+        /// <summary>
+        /// Flock code after lot mixing: the kept flock's code followed by the joining flock's lot numbers that are not
+        /// already in it ("15" + "14" -> "15,14"; "278" + "278,279" -> "278,279"). Null when nothing changes.
+        /// </summary>
+        public static string MixedFlockCode(SqlConnection c, SqlTransaction t, int keepFlockId, int joinFlockId)
+        {
+            string keep = Db.Str(Db.Scalar(c, t, "SELECT FlockCode FROM dbo.Flock WHERE FlockId = @f", Db.P("@f", keepFlockId))).Trim();
+            string join = Db.Str(Db.Scalar(c, t, "SELECT FlockCode FROM dbo.Flock WHERE FlockId = @f", Db.P("@f", joinFlockId))).Trim();
+            var parts = new List<string>();
+            foreach (var x in keep.Split(',')) if (x.Trim().Length > 0) parts.Add(x.Trim());
+            bool changed = false;
+            foreach (var x in join.Split(','))
+            {
+                var y = x.Trim();
+                if (y.Length > 0 && !parts.Exists(z => string.Equals(z, y, StringComparison.OrdinalIgnoreCase))) { parts.Add(y); changed = true; }
+            }
+            if (!changed) return null;
+            string code = string.Join(",", parts.ToArray());
+            if (code.Length > 30)
+                throw new InvalidOperationException("The mixed flock code '" + code + "' is longer than 30 characters. Shorten flock " + keep + "'s code in Flocks & Placement first.");
+            int dup = Db.Int(Db.Scalar(c, t, "SELECT COUNT(*) FROM dbo.Flock WHERE CompanyId = @c AND FlockCode = @code AND FlockId <> @f",
+                Db.P("@c", Ctx.CompanyId), Db.P("@code", code), Db.P("@f", keepFlockId)));
+            if (dup > 0) throw new InvalidOperationException("Flock code '" + code + "' is already used by another flock. Rename one of them in Flocks & Placement first.");
+            return code;
+        }
+
         public static void MarkShedOccupied(SqlConnection c, SqlTransaction t, int shedId)
         {
             Db.Exec(c, t, "UPDATE dbo.Shed SET Status = N'Active' WHERE ShedId = @s AND Status = N'Vacant'", Db.P("@s", shedId));
